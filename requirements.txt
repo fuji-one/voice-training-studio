@@ -1,0 +1,7 @@
+fastapi==0.165.2
+uvicorn==0.55.0
+python-multipart==0.0.34
+paramiko==5.0.0
+httpx==0.28.1
+qrcode==8.2
+imageio-ffmpeg==0.6.0
