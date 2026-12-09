@@ -101,7 +101,7 @@ def register_workflow(app,store):
         elif len({c['source_group'] for c in accepted.values()})<2:stage='need_more_recordings'
         else:stage='ready_to_train'
         if row.get('status')=='cancelled':stage='cancelled'
-        return dict(**row,setup_editable=setup_editable(row),model_plan=build_model_plan(row['model_profile']),stage=stage,course=course,segments=segments,accepted_count=accepted_count,
+        return dict(**row,audio_connection=app.state.audio_service.connection_status(),setup_editable=setup_editable(row),model_plan=build_model_plan(row['model_profile']),stage=stage,course=course,segments=segments,accepted_count=accepted_count,
                     pending_confirmation_count=pending,remaining_count=remaining,total_count=len(segments),
                     accepted_seconds=round(sum(c['seconds'] for c in accepted.values()),2),checks=jobs)
 
@@ -136,8 +136,8 @@ def register_workflow(app,store):
             if source['status']!='ready':return finish(job,'needs_recording','原件已保存，但格式处理尚未成功。请重试转换或重新录制。')
             if not 3<=source['seconds']<=30:
                 return finish(job,'needs_recording','这段录音过短或较长，请按稿件重新录制一遍；完整原件继续保留。')
-            try:app.state.audio_service.choose()
-            except HTTPException:return finish(job,'needs_audio_api','请连接并测试音频API，之后继续校对；录音已保存。')
+            try:app.state.audio_service.choose(allow_unverified=True)
+            except HTTPException:return finish(job,'needs_audio_api','录音已保存。音频核对尚未连接，请连接并测试模型服务，连接后会继续。')
             with lock:
                 if store.get('auto_checks',ident)['status']=='superseded':return
                 finish(job,'running','正在核对录音内容…')

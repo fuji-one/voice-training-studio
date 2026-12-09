@@ -1,13 +1,14 @@
-import {recorderPanelHtml} from './inline-recording.js?v=release-audit-058a1';
-import {recordingGuideHtml,readingHintsHtml} from './recording-guide.js?v=release-audit-058a1';
+import {serviceStatusHtml,serviceConnection,audioStatusHtml,resumeAdoptedChecks} from './service-status.js?v=review-feedback-060a3';
+import {recorderPanelHtml} from './inline-recording.js?v=review-feedback-060a3';
+import {recordingGuideHtml,readingHintsHtml} from './recording-guide.js?v=review-feedback-060a3';
 import {userErrorMessage} from './ui-errors.js';
-import {createTrainingPanel} from './training-ui.js?v=release-audit-058a1';
-import {modelPlanHtml} from './model-plan-ui.js?v=release-audit-058a1';
-import {reviewStatus,statusBadgeHtml,paintStatus,recordingSummary,currentVerification} from './recording-status.js?v=release-audit-058a1';
+import {createTrainingPanel} from './training-ui.js?v=review-feedback-060a3';
+import {modelPlanHtml} from './model-plan-ui.js?v=review-feedback-060a3';
+import {reviewStatus,statusBadgeHtml,paintStatus,recordingSummary,currentVerification} from './recording-status.js?v=review-feedback-060a3';
 
 export function createWorkflowViews({$,E,S,api,load,toast,guard,options,inlineRecordings}){
  const trainingPanel=createTrainingPanel({$,E,S,api,toast,guard,openDevices:async()=>{S.deviceModelId=current?.model_id||'voxcpm2';S.view='devices';await load()}});
- let timer=null,current=null,generation=0,polling=false,reviewSignature='',summarySignature='',renderedStage=null,editingSetup=false,setupDraft=null,editingRevision=0;
+ let serviceProfile=null,timer=null,current=null,generation=0,polling=false,reviewSignature='',summarySignature='',renderedStage=null,editingSetup=false,setupDraft=null,editingRevision=0;
 
  function summaryHtml(segments){
   const s=recordingSummary(segments);
@@ -35,13 +36,8 @@ export function createWorkflowViews({$,E,S,api,load,toast,guard,options,inlineRe
     return `<p>${E(profile.status||'按模型专用方案准备录音。')}</p>${profile.execution_available===false?'<p>可以生成录音稿、校对并导出专用数据；本版暂不能自动训练这个模型。</p>':''}${modelPlanHtml(plan,E)}<p class="small">录音长度与覆盖由系统安排；前两步可修改，第三步起固定方案。</p>`;
  }
 
- function openSettings(audio=false){
-  S.returnToWorkflow=true;
-  if(audio){
-   const task=current?.segments.find(s=>s.check?.source_id);
-   if(task)S.audioTestSource={id:task.check.source_id,expected_text:task.spoken_text,title:task.title};
-   S.view='audioSettings';
-  }else S.view='settings';
+ function openSettings(){
+  S.returnToWorkflow=true;S.view='settings';
   load().catch(error=>toast(userErrorMessage(error),true));
  }
 
@@ -57,14 +53,17 @@ export function createWorkflowViews({$,E,S,api,load,toast,guard,options,inlineRe
   if(current)S.dataset=current.dataset_id;renderedStage=current?.stage;
   if(current&&S.resumeAudioChecks){
    S.resumeAudioChecks=false;
-   for(const job of current.checks.filter(j=>j.status==='needs_audio_api'))await api('/auto-checks/'+job.id+'/resume','POST');
+   await resumeAdoptedChecks(api,current);
   }
   if(!current){editingSetup=false;setupDraft=null}
   const canEdit=!!current&&current.setup_editable===true;
   const draft=(editingSetup?setupDraft:current)||S.wizardDraft||{},textReady=profiles.some(p=>p.has_key&&p.test_status==='passed'),audioReady=audioProfiles.some(p=>p.has_key&&p.test_status==='passed');
+  serviceProfile=profiles.find(p=>p.is_default)||profiles.filter(p=>p.has_key&&p.test_status==='passed').at(-1);
+  const audioPending=serviceConnection(serviceProfile,audioProfiles)?.state==='pending_recording';
   const stages=['选择模型与用途','生成录音稿','按稿录音与校对','准备训练','同一模型训练三次','试听并保存'];
   const step=editingSetup||!current?0:current.stage==='needs_text_api'||current.stage.startsWith('writing')?1:current.stage==='ready_to_train'?3:2;
   $('#content').innerHTML=`<div class="intro">选择一个模型并填写用途，照着专用稿件录音。训练时用这个模型独立训练三次，再试听挑选。</div>
+  <div class="card" id="workflow-service-status">${serviceStatusHtml(E,serviceProfile,audioProfiles)}</div>
   <ol class="wizard-steps" aria-label="声音训练步骤">${stages.map((name,i)=>`<li class="${i===step?'current':i<step?'done':''}" ${i===step?'aria-current="step"':''}>${i<2&&(!current||canEdit)?`<button type="button" id="workflow-step-${i+1}" ${i===1&&!current?'disabled':''}><span>${i+1}</span>${name}</button>`:`<span>${i+1}</span>${name}`}</li>`).join('')}</ol>
   <div class="card"><div class="row"><label class="grow">我的声音用途<select id="workflow-select">${options(projects.map(p=>({...p,name:p.industry+' · '+p.purpose})),S.workflow,'新建声音用途')}</select></label><button id="new-workflow">新建声音用途</button><button id="workflow-services">连接模型服务</button><button id="workflow-devices">AutoDL连接 / 本机检测</button>${current?'<button id="workflow-cancel-project">取消当前项目</button>':''}</div>
   ${current?'<div id="workflow-cancel-panel" class="hint" hidden><p>取消后回到第一步。已有录音、稿件和模型结果保留，并请求停止本项目的后续任务；不会关闭AutoDL计费实例。</p><div class="row"><button id="workflow-cancel-confirm">确认取消，回到第一步</button><button id="workflow-cancel-keep">保留项目，继续当前步骤</button></div></div>':''}</div>
@@ -72,7 +71,7 @@ export function createWorkflowViews({$,E,S,api,load,toast,guard,options,inlineRe
   ${!current||editingSetup?`<div class="card"><h2>${editingSetup?'修改模型与用途':'你的声音准备用来做什么？'}</h2><form id="workflow-create"><label>选择一个声音模型<select name="model_id" id="workflow-model">${models.map(m=>`<option value="${m.id}" ${(draft.model_id||'voxcpm2')===m.id?'selected':''}>${E(m.name)}${m.id==='voxcpm2'?'（推荐）':m.execution_available?'':'（可准备数据，训练待接入）'}</option>`).join('')}</select></label><div id="workflow-model-note" class="hint">${modelNote(models.find(m=>m.id===(draft.model_id||'voxcpm2')))}</div><label>行业或职业<input name="industry" required maxlength="300" placeholder="例如：AI工具讲解、财经、教育" value="${E(draft.industry||'')}"></label><label>主要用途<textarea name="purpose" required maxlength="2000" placeholder="例如：制作自然、有重点的短视频口播">${E(draft.purpose||'')}</textarea></label><label><input name="include_english" type="checkbox" ${draft.include_english?'checked':''}> 我能准确朗读少量英语（可选）</label><button id="workflow-submit" class="primary">${editingSetup?'保存并继续第二步':'生成我的录音稿'}</button>${editingSetup?'<button type="button" id="workflow-edit-keep">保留原方案，返回第二步</button>':''}</form><p id="workflow-edit-warning" role="status"></p><p class="small">${textReady?'文本服务已连接。段数、内容覆盖和每段长度由系统安排。':'尚未连接文本服务。用途会先保存，再引导你连接并测试API。'}</p></div>`:''}
   ${current&&!editingSetup?`<div class="card"><h2>当前模型：${E(current.model_profile?.name||'VoxCPM2')}</h2><p>${canEdit?'当前还在前两步，可以返回修改模型与用途。':'已进入第三步，模型与录音方案固定；如需重选，请取消项目后新建。'}同一基座、同一份数据，分别独立训练三次，再用同稿试听选择。</p>${canEdit?'<button id="workflow-edit">返回第一步，修改模型与用途</button>':''}${modelNote(current.model_profile,current.model_plan)}<details><summary>这个模型的数据和配套工具</summary><p>工具：${E((current.model_profile?.tools||[]).join(' → '))}</p><p>保留原录音，校对使用独立副本；训练数据按所选模型转换。</p></details></div>`:''}
   ${current&&!editingSetup&&['needs_text_api','writing','writing_failed'].includes(current.stage)?`<div class="card"><h2>${current.stage==='needs_text_api'?'用途已保存，连接文本服务后开始':current.stage==='writing'?'正在准备整套录音稿':'稿件生成尚未完成'}</h2><p>${E(current.industry)} · ${E(current.purpose)}</p><progress id="workflow-writing-progress" value="${current.course?.generated_count||0}" max="${current.course?.target_count||1}"></progress><p id="workflow-writing-label">已保存${current.course?.generated_count||0}/${current.course?.target_count||'待规划'}段</p>${current.course?.error?`<p>${E(current.course.error)}</p>`:''}<div class="row">${!textReady?'<button id="workflow-text-api" class="primary">连接并测试文本API</button>':''}${current.stage!=='writing'&&textReady?'<button id="workflow-generate" class="primary">生成或继续录音稿</button>':''}</div></div>`:''}
-  ${current&&!editingSetup&&step>=2&&current.segments.length?`<div class="card"><div class="row spread"><h2>照着下面的稿件录音</h2><span id="workflow-count" class="badge good">已入集 ${current.accepted_count} 段</span></div><p>每段下面开始录音，结束试听后采用。系统会把录音发送到你连接的音频服务核对，匹配的内容自动入集，只把歧义交给你确认。</p><div id="workflow-recording-summary" aria-live="polite">${summaryHtml(current.segments)}</div><label><input type="checkbox" id="workflow-attention-only"> 只看待确认/需处理的录音</label><p id="workflow-no-attention" class="small" hidden>当前没有待处理项，关闭筛选可继续录音。</p>${recordingGuideHtml(E)}<div class="row">${!audioReady?'<button id="workflow-audio-api">连接并测试音频API</button>':''}<button id="workflow-retry-checks">继续未完成的自动校对</button></div></div>
+  ${current&&!editingSetup&&step>=2&&current.segments.length?`<div class="card"><div class="row spread"><h2>照着下面的稿件录音</h2><span id="workflow-count" class="badge good">已入集 ${current.accepted_count} 段</span></div><p>每段下面开始录音，结束试听后采用。系统会把录音发送到你连接的音频服务核对，匹配的内容自动入集，只把歧义交给你确认。</p><div id="workflow-rerecord-notice" class="hint" role="status" hidden><span id="workflow-rerecord-label"></span> <button id="workflow-rerecord-locate" type="button">前往重录</button></div><div id="workflow-recording-summary" aria-live="polite">${summaryHtml(current.segments)}</div><label><input type="checkbox" id="workflow-attention-only"> 只看待确认/需处理的录音</label><p id="workflow-no-attention" class="small" hidden>当前没有待处理项，关闭筛选可继续录音。</p>${recordingGuideHtml(E)}<div class="row">${!audioReady&&!audioPending?'<button id="workflow-audio-api">连接模型服务以启用录音核对</button>':''}<button id="workflow-retry-checks">继续未完成的自动校对</button></div></div>
   <div id="workflow-ambiguities"></div>
   ${current.segments.map((segment,index)=>`<article id="workflow-task-${E(segment.id)}" class="card" data-workflow-task="${segment.id}"><div class="row spread"><h2>${String(index+1).padStart(2,'0')} · ${E(segment.title)}</h2>${statusBadgeHtml(E,segment.recording_state,{taskId:segment.id})}</div><p class="caption">提示（不读出）：${E(segment.direction)}</p>${readingHintsHtml(E,segment)}${segment.recording_role==='val'?'<p class="small">这一段请单独录制一个文件，帮助系统检查训练效果。</p>':''}<p class="recording-script">${E(segment.spoken_text)}</p>${recorderPanelHtml(E,{key:'workflow:'+current.id+':'+segment.id,title:segment.title})}</article>`).join('')}
   <div id="workflow-next" class="card"></div>`:''}`;
@@ -157,21 +156,51 @@ export function createWorkflowViews({$,E,S,api,load,toast,guard,options,inlineRe
     toast('已继续未完成的校对。');await refresh();
    });
    const filter=$('#workflow-attention-only');if(filter)filter.onchange=applyAttentionFilter;
-   reviewSignature='';renderReviews();await renderNext();
+   reviewSignature='';renderReviews();renderRerecordNotice();await renderNext();
   }
   timer=setInterval(()=>{if(S.view!=='wizard'){clearInterval(timer);return}if(!polling)refresh().catch(error=>toast(userErrorMessage(error),true))},2000);
  }
 
- function renderReviews(){
+ function locateRecorder(segmentId){
+  for(const media of document.querySelectorAll?.('audio,video')||[])media.pause?.();
+  const card=$('#workflow-task-'+segmentId);
+  if(!card)return false;
+  card.hidden=false;card.scrollIntoView?.({behavior:'smooth',block:'start'});
+  card.querySelector?.('[data-rec-again]')?.focus?.({preventScroll:true});return true;
+ }
+
+ function renderRerecordNotice(){
+  const notice=$('#workflow-rerecord-notice');if(!notice||!current)return;
+  const tasks=current.segments.filter(s=>s.recording_state==='needs_recording');notice.hidden=!tasks.length;
+  if(!tasks.length)return;
+  $('#workflow-rerecord-label').textContent='有'+tasks.length+'段需要重录，先处理《'+tasks[0].title+'》。原录音已保留。';
+  $('#workflow-rerecord-locate').onclick=()=>{locateRecorder(tasks[0].id);toast('已定位对应稿件，请点击“重录这段”开始。')};
+ }
+
+ function renderReviews(force=false){
   const host=$('#workflow-ambiguities');if(!host||!current)return;
   const pending=current.checks.filter(j=>j.status==='needs_confirmation');
   const signature=JSON.stringify(pending.map(j=>[j.id,j.status,j.review_id]));if(signature===reviewSignature)return;
-  if(document.activeElement?.closest?.('[data-wizard-decision]'))return;
+  if(!force&&document.activeElement?.closest?.('[data-wizard-decision]'))return;
+  const drafts=new Map(Array.from(host.querySelectorAll('[data-wizard-decision]')).map(form=>[form.dataset.wizardDecision,form.elements.text.value]));
   reviewSignature=signature;
-  host.innerHTML=pending.map(job=>`<div class="card ambiguity-card"><h2>这段有歧义，请按实际读法确认</h2><audio controls preload="none" src="/api/audio/clips/${job.clip_id}"></audio><p>原稿：${E(job.review?.expected_text)}</p><p>识别：${E(job.review?.transcript)}</p>${(job.review?.warnings||[]).map(w=>`<p>${E(w)}</p>`).join('')}<form data-wizard-decision="${job.id}"><label>实际读出的内容<textarea name="text">${E(job.review?.transcript)}</textarea></label><div class="row"><button name="choice" value="manual" class="primary">按上面文字确认</button><button name="choice" value="keep_expected">我读的就是原稿</button><button name="choice" value="rerecord">这段重新录</button><button name="choice" value="skip">跳过这一段</button></div></form></div>`).join('');
+  host.innerHTML=pending.map(job=>`<div class="card ambiguity-card"><h2>这段有歧义，请按实际读法确认</h2><p class="caption">对应稿件：${E(current.segments.find(s=>s.id===job.segment_id&&s.plan_id===job.plan_id)?.title||'当前稿件')}</p><audio controls preload="none" src="/api/audio/clips/${job.clip_id}"></audio><p>原稿：${E(job.review?.expected_text)}</p><p>识别：${E(job.review?.transcript)}</p>${(job.review?.warnings||[]).map(w=>`<p>${E(w)}</p>`).join('')}<form data-wizard-decision="${job.id}"><label>实际读出的内容<textarea name="text">${E(drafts.get(job.id)??job.review?.transcript)}</textarea></label><div class="row"><button name="choice" value="manual" class="primary">按上面文字确认</button><button name="choice" value="keep_expected">我读的就是原稿</button><button name="choice" value="rerecord">这段重新录</button><button name="choice" value="skip">跳过这一段</button></div></form></div>`).join('');
   host.querySelectorAll('[data-wizard-decision]').forEach(form=>{form.onsubmit=guard(async event=>{
-   await api('/auto-checks/'+form.dataset.wizardDecision+'/resolve','POST',{
-    decision:event.submitter?.value||'manual',text:form.elements.text.value});reviewSignature='';await refresh();
+   if(form.dataset.submitting)return;
+   const job=current.checks.find(j=>j.id===form.dataset.wizardDecision),workflowId=current.id;
+   const decision=event.submitter?.value||'manual',buttons=Array.from(form.querySelectorAll('button'));
+   form.dataset.submitting='true';buttons.forEach(b=>b.disabled=true);
+   try{
+    await api('/auto-checks/'+form.dataset.wizardDecision+'/resolve','POST',{decision,text:form.elements.text.value});
+    if(S.view!=='wizard'||S.workflow!==workflowId)return;
+    reviewSignature='';await refresh();
+    if(S.view!=='wizard'||S.workflow!==workflowId)return;
+    renderReviews(true);
+    if(decision==='rerecord'){
+     const located=locateRecorder(job?.segment_id);
+     toast(located?'已标记待重录并定位到对应稿件，请点击“重录这段”开始。原录音仍保留。':'已标记待重录，原录音仍保留；请在稿件列表找到对应录音。');
+    }else toast(decision==='skip'?'已跳过这段录音。':'实际读法已确认，已加入训练数据。');
+   }finally{delete form.dataset.submitting;buttons.forEach(b=>{if(b.isConnected)b.disabled=false})}
   })});
  }
 
@@ -201,7 +230,8 @@ export function createWorkflowViews({$,E,S,api,load,toast,guard,options,inlineRe
     paintStatus($(`[data-workflow-badge="${segment.id}"]`),reviewStatus(segment.recording_state));
     if(segment.check)inlineRecordings?.updateVerification('workflow:'+next.id+':'+segment.id,currentVerification(segment));
    }
-   refreshSummary();applyAttentionFilter();renderReviews();await trainingPanel.refresh(next);
+   if(next.audio_connection&&(next.audio_connection.state==='ready'||next.audio_connection.source_text_profile_id===serviceProfile?.id)){const status=$('#connected-audio-status');if(status)status.innerHTML=audioStatusHtml(E,next.audio_connection);const message=$('#connected-service-message');if(message)message.textContent=next.audio_connection.state==='ready'?'录音核对已验证，后续采用的录音将发送至上方服务核对。':'采用第一段录音时验证；有歧义会保留录音并请你确认实际读法。'}
+   refreshSummary();applyAttentionFilter();renderReviews();renderRerecordNotice();await trainingPanel.refresh(next);
   }finally{polling=false}
  }
  return {wizard};

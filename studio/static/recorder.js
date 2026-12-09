@@ -1,3 +1,4 @@
+import {mediaPlaying,playbackMessage} from './playback-guard.js?v=review-feedback-060a3';
 // No microphone is acquired on import. Dependencies can be replaced in node tests.
 export function chooseMime(Recorder){return ['audio/webm;codecs=opus','audio/ogg;codecs=opus','audio/mp4'].find(t=>Recorder.isTypeSupported?.(t))||''}
 
@@ -23,15 +24,19 @@ export class DraftStore{
 }
 
 export class RecorderController{
- constructor({store=new DraftStore(),MediaRecorder=globalThis.MediaRecorder,getUserMedia=c=>navigator.mediaDevices.getUserMedia(c),id=()=>crypto.randomUUID(),onLevel=()=>{},onError=()=>{},AudioContext=globalThis.AudioContext}={}){
-  Object.assign(this,{store,Recorder:MediaRecorder,getUserMedia,id,onLevel,onError,AudioContext});this.active=false;
+ constructor({store=new DraftStore(),MediaRecorder=globalThis.MediaRecorder,getUserMedia=c=>navigator.mediaDevices.getUserMedia(c),id=()=>crypto.randomUUID(),onLevel=()=>{},onError=()=>{},AudioContext=globalThis.AudioContext,isPlaybackActive=mediaPlaying}={}){
+  Object.assign(this,{store,Recorder:MediaRecorder,getUserMedia,id,onLevel,onError,AudioContext,isPlaybackActive});this.active=false;
  }
  async start(meta){
+  if(this.isPlaybackActive())throw Error(playbackMessage);
   if(this.active)throw Error('已有录音正在进行');
   if(!this.Recorder)throw Error('当前浏览器不支持直接录音，请使用文件导入');
   let stream;
   try{
+   this.playbackListener=event=>event.target?.pause?.();
+   globalThis.document?.addEventListener?.('play',this.playbackListener,true);
    stream=await this.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
+   if(this.isPlaybackActive())throw Error(playbackMessage);
    this.stream=stream;this.currentId=this.id();this.index=0;this.pending=Promise.resolve();this.error=null;
    const mime=chooseMime(this.Recorder);this.recorder=new this.Recorder(stream,mime?{mimeType:mime}:undefined);
    await this.store.create({id:this.currentId,meta,mime:this.recorder.mimeType,created_at:Date.now(),finished:false});
@@ -43,6 +48,6 @@ export class RecorderController{
    this.active=true;this.recorder.start(1000);
   }catch(error){stream?.getTracks().forEach(t=>t.stop());this.release();throw error}
  }
- release(){this.active=false;this.stream?.getTracks().forEach(t=>t.stop());this.stream=null;clearInterval(this.meter);if(this.context){this.context.close().catch(()=>{});this.context=null}this.onLevel(0)}
+ release(){this.active=false;this.stream?.getTracks().forEach(t=>t.stop());this.stream=null;globalThis.document?.removeEventListener?.('play',this.playbackListener,true);this.playbackListener=null;clearInterval(this.meter);if(this.context){this.context.close().catch(()=>{});this.context=null}this.onLevel(0)}
  async stop(){if(this.active){this.active=false;this.stream?.getTracks().forEach(t=>t.stop());this.stream=null;if(this.recorder.state!=='inactive')this.recorder.stop();else this.release()}return this.completed?await this.completed:null}
 }

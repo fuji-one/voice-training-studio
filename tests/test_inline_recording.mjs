@@ -134,3 +134,20 @@ test('text changed during upload does not mark the take adopted',async()=>{
  assert.equal(f.session.state(one).status,'preview');
  assert.ok(f.session.state(one).blob);
 });
+
+
+test('playing audio blocks re-record before touching the task or microphone',async()=>{
+ const f=fixture(),target=f.target('one');let playing=false;
+ f.session.isPlaybackActive=()=>playing;
+ await f.session.start(target);await f.session.stop();const previous=f.session.state(target).blob;
+ playing=true;await assert.rejects(f.session.start(target),/播放|暂停/);
+ assert.equal(f.controllers.length,1);assert.equal(f.session.state(target).blob,previous);
+ playing=false;await f.session.start(target);assert.equal(f.controllers.length,2);await f.session.stop();
+});
+
+test('playback starting during task preparation blocks the microphone',async()=>{
+ const f=fixture(),target=f.target('one');let playing=false;
+ f.session.isPlaybackActive=()=>playing;
+ target.resolveTask=async()=>{playing=true;return {...f.tasks.get('one')}};
+ await assert.rejects(f.session.start(target),/播放|暂停/);assert.equal(f.controllers.length,0);
+});

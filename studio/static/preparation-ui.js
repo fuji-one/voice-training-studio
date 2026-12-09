@@ -1,6 +1,7 @@
-import {DraftStore,RecorderController,uploadFiles} from './recorder.js';
+import {apiImportHtml,bindApiImport} from './api-import.js?v=review-feedback-060a3';
+import {DraftStore,RecorderController,uploadFiles} from './recorder.js?v=review-feedback-060a3';
 import {recordingGuideHtml} from './recording-guide.js';
-import {statusBadgeHtml,currentReview,candidateStatus} from './recording-status.js?v=release-audit-058a1';
+import {statusBadgeHtml,currentReview,candidateStatus} from './recording-status.js?v=review-feedback-060a3';
 
 export function createPreparationViews({$,E,S,api,load,toast,guard,form,buttons,options}){
  const drafts=new DraftStore();let recorder=null,previewUrl=null,clock=null,pair=null,recordingBusy=false,screenRevision=0;
@@ -9,12 +10,13 @@ export function createPreparationViews({$,E,S,api,load,toast,guard,form,buttons,
  window.addEventListener('pagehide',()=>{recorder?.stop().catch(()=>{});clearInterval(clock)});
 
  async function audioSettings(){
-  const profiles=await api('/audio-profiles');if(S.view!=='audioSettings')return;if(S.returnToWorkflow&&!S.audioProfile)S.audioProfile=profiles.at(-1)?.id;
+  const profiles=await api('/audio-profiles');if(S.view!=='audioSettings')return;if(S.audioProfile===undefined)S.audioProfile=(profiles.filter(p=>p.has_key&&p.test_status==='passed').at(-1)||profiles.at(-1))?.id;
   const selected=profiles.find(p=>p.id===S.audioProfile);
-  $('#content').innerHTML=`<div class="intro">音频核对与文本生成分别配置。测试会把你选择的录音发送到此服务，可能产生费用。</div>
-  <div class="grid two"><div class="card"><h2>音频API</h2><label>已有配置<select id="audio-profile-select">${options(profiles,S.audioProfile,'新建音频配置')}</select></label>
+  $('#content').innerHTML=`<div class="intro">高级音频配置：用于独立语音服务。已适配的豆包服务可从统一连接入口自动配置。测试会发送所选录音到此服务。</div>
+  <div class="grid two"><div class="card"><h2>音频API</h2>${apiImportHtml('audio')}<label>已有配置<select id="audio-profile-select">${options(profiles,S.audioProfile,'新建音频配置')}</select></label>
   <form id="audio-profile"><label>配置名称<input name="name" required value="${E(selected?.name||'')}"></label><label>基础地址<input name="base_url" type="url" required placeholder="https://api.example.com/v1" value="${E(selected?.base_url||'')}"></label><label>模型名称<input name="model" required value="${E(selected?.model||'')}"></label><label>音频输入协议<select name="protocol"><option value="transcriptions">Audio Transcriptions（转写接口）</option><option value="chat_audio" ${selected?.protocol==='chat_audio'?'selected':''}>Chat Completions（input_audio）</option></select></label><label>本次密钥<input type="password" name="api_key" autocomplete="off" placeholder="${selected?.has_key?'已保存到当前会话，留空沿用':'仅在内存保存'}"></label><label>超时（秒）<input type="number" name="timeout" min="5" max="180" required value="${selected?.timeout||90}"></label><button class="primary">保存音频配置</button></form><div class="hint">按服务商文档选择协议。支持图片的多模态模型未必支持音频；不兼容时会明确报错。</div></div>
   <div class="card"><h2>测试录音核对能力</h2><span id="audio-profile-status" class="badge ${selected?.test_status==='passed'?'good':''}">${selected?.test_status==='passed'?'当前会话音频测试通过':'尚未通过音频测试'}</span><p>选择一段有明确正文的短录音。可从录音箱下载转换后的WAV，测试只发送音频，不把正文交给模型抄写。</p><form id="audio-test">${S.audioTestSource?`<p>使用刚录好的《${E(S.audioTestSource.title)}》测试，无需重新选择文件。</p><input type="hidden" name="source_id" value="${E(S.audioTestSource.id)}">`:'<label>1—30秒PCM WAV<input type="file" name="audio" accept=".wav" required></label>'}<label>你实际完整读出的正文<textarea name="expected_text" required minlength="2" maxlength="1000">${E(S.audioTestSource?.expected_text||'')}</textarea></label><button class="primary" ${selected?.has_key?'':'disabled'}>发送录音并测试</button></form><div id="audio-test-result" role="status"></div>${selected?.has_key?'<button id="disconnect-audio">清除音频会话密钥</button>':''}<div class="divider"></div><button id="back-recordings">返回录音箱</button></div></div>`;
+  bindApiImport($,'audio',$('#audio-profile'));
   $('#audio-profile-select').onchange=e=>{S.audioProfile=e.target.value;audioSettings().catch(e=>toast(e.message,true))};
   form('audio-profile',async(f,d)=>{const body=Object.fromEntries(d);body.timeout=Number(body.timeout);try{const row=await api('/audio-profiles'+(selected?'/'+selected.id:''),selected?'PUT':'POST',body);S.audioProfile=row.id;await audioSettings();toast('配置已保存，接下来测试音频。')}finally{body.api_key='';f.elements.api_key.value=''}});
   form('audio-test',async(f,d)=>{const b=f.querySelector('button');b.disabled=true;try{const result=await api('/audio-profiles/'+selected.id+'/test','POST',d);if(S.view!=='audioSettings'||!$('#audio-profile-status'))return;$('#audio-profile-status').textContent=result.matched?'当前会话音频测试通过':'正文不一致，未启用';$('#audio-profile-status').className='badge '+(result.matched?'good':'warning');$('#audio-test-result').innerHTML=`<p class="badge ${result.matched?'good':'warning'}">${E(result.message)}</p><p>识别结果：${E(result.transcript)}</p><p class="small">${result.latency_ms} ms</p>`;toast(result.matched?'音频能力测试通过。':'正文不一致，请核对录音或接口。',!result.matched);if(result.matched&&S.returnToWorkflow){S.returnToWorkflow=false;S.resumeAudioChecks=true;S.audioTestSource=null;S.view='wizard';await load()}}finally{b.disabled=false}});

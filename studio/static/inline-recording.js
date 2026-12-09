@@ -1,17 +1,19 @@
-import {DraftStore,RecorderController} from './recorder.js';
+import {DraftStore,RecorderController} from './recorder.js?v=review-feedback-060a3';
 import {userErrorMessage} from './ui-errors.js';
-import {inlineStatus,paintStatus,statusBadgeHtml} from './recording-status.js?v=release-audit-058a1';
+import {mediaPlaying,playbackMessage} from './playback-guard.js?v=review-feedback-060a3';
+import {inlineStatus,paintStatus,statusBadgeHtml} from './recording-status.js?v=review-feedback-060a3';
 
 const sha256=async blob=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await blob.arrayBuffer())),n=>n.toString(16).padStart(2,'0')).join('');
 
 export class InlineRecordingSession{
- constructor({api,store=new DraftStore(),makeRecorder,onChange=()=>{},hashBlob=sha256}={}){
-  Object.assign(this,{api,store,onChange,hashBlob});this.makeRecorder=makeRecorder||((options)=>new RecorderController({store,...options}));
+ constructor({api,store=new DraftStore(),makeRecorder,onChange=()=>{},hashBlob=sha256,isPlaybackActive=mediaPlaying}={}){
+  Object.assign(this,{api,store,onChange,hashBlob,isPlaybackActive});this.makeRecorder=makeRecorder||((options)=>new RecorderController({store,...options}));
   this.states=new Map();this.active=null;this.starting=false;this.saving=false;this.generation=0;
  }
  state(target){if(!this.states.has(target.key))this.states.set(target.key,{status:'idle',blob:null,meta:null,draftId:null,source:null,level:0});return this.states.get(target.key)}
  emit(target,updates){Object.assign(this.state(target),updates);this.onChange(target,this.state(target));return this.state(target)}
  async start(target){
+  if(this.isPlaybackActive())throw Error(playbackMessage);
   if(this.saving)throw Error('正在保存录音，请完成后再开始下一段。');
   if(this.starting)throw Error('正在准备麦克风，请稍候。');
   if(this.active)await this.stop();
@@ -19,6 +21,7 @@ export class InlineRecordingSession{
   try{
    this.emit(target,{status:'preparing',error:null});
    const task=await target.resolveTask();
+   if(this.isPlaybackActive())throw Error(playbackMessage);
    if(generation!==this.generation||target.isCurrent?.()===false)return this.emit(target,{status:'idle'});
    const meta={...task,target_key:target.key};
    if(!meta.dataset_id||!meta.plan_id||!meta.segment_id||!meta.text_sha256)throw Error('稿件尚未保存完整，请刷新后重新开始。');
@@ -122,6 +125,7 @@ export function recorderPanelHtml(E,target){
  <p class="small">开始录音即确认上面的正文；录音会自动关联本稿，采用后还需内容核对。</p>
  <div class="row"><span data-rec-time>00:00</span><meter data-rec-level min="0" max="1" value="0" aria-label="本段录音音量"></meter></div>
  <div class="row"><button type="button" class="primary" data-rec-start>开始录音</button><button type="button" data-rec-stop disabled>结束并试听</button><button type="button" data-rec-again disabled>重录这段</button></div>
+ <p data-rec-playback class="small" role="status" hidden>正在播放录音，请暂停或等待播放结束后再重录。</p>
  <audio data-rec-preview controls hidden></audio><div class="row"><button type="button" data-rec-adopt disabled>确认采用并关联本稿</button><a data-rec-download class="button small" hidden>下载此录音</a></div>
  <p data-rec-message role="status" class="small">录音和草稿均归属于这段稿件。</p><button type="button" data-rec-check hidden>继续自动校对</button><div data-rec-drafts></div></div>`;
 }
@@ -132,20 +136,22 @@ export function createInlineRecordings({api,toast,store=new DraftStore(),makeRec
  function paint(b){
   if(!b.host.isConnected)return;
   const s=session.state(b.target),q=selector=>b.host.querySelector(selector);
-  const busy=['preparing','recording','uploading'].includes(s.status);
+  const busy=['preparing','recording','uploading'].includes(s.status),playing=mediaPlaying();
   const retry=q('[data-rec-check]');if(retry){retry.hidden=!b.target.onSaved||s.status!=='saved'||!s.source||['accepted','queued','running','needs_confirmation'].includes(s.verification?.status);retry.disabled=busy}
-  q('[data-rec-start]').disabled=busy;q('[data-rec-stop]').disabled=s.status!=='recording';
-  q('[data-rec-again]').disabled=busy||(!s.blob&&!s.source);q('[data-rec-adopt]').disabled=busy||!s.blob||s.status==='saved';
+  q('[data-rec-start]').disabled=busy||playing;q('[data-rec-stop]').disabled=s.status!=='recording';
+  q('[data-rec-again]').disabled=busy||playing||(!s.blob&&!s.source);q('[data-rec-adopt]').disabled=busy||!s.blob||s.status==='saved';
+  if(q('[data-rec-playback]'))q('[data-rec-playback]').hidden=!playing;
   q('[data-rec-level]').value=s.level;
   paintStatus(q('[data-rec-state]'),inlineStatus(s));
-  q('[data-rec-message]').textContent=s.error||(s.status==='saved'&&s.verification?s.verification.message:s.status==='saved'?'已关联《'+s.meta.title+'》，可以继续录下一段；此录音仍待内容核对。':
+  q('[data-rec-message]').textContent=s.error||(s.status==='saved'&&s.verification?s.verification.message+(['failed','interrupted','needs_audio_api'].includes(s.verification.status)?' 录音已保存；服务未连接时先连接，已连接可点继续校对，不需要重录。':''):s.status==='saved'?'已关联《'+s.meta.title+'》，可以继续录下一段；此录音仍待内容核对。':
    s.status==='recording'?'正在录制《'+s.meta.title+'》，读错可停一两秒后整句重读。':
    s.status==='preview'?'请试听后确认采用。采用后会直接关联《'+(s.meta?.title||'当前稿件')+'》。':'录音和草稿均归属于这段稿件。');
-  if(s.blob&&s.blob!==b.blob){if(b.url)URL.revokeObjectURL(b.url);b.blob=s.blob;b.url=URL.createObjectURL(s.blob);
+  if(s.blob&&s.blob!==b.blob){if(b.url)URL.revokeObjectURL(b.url);b.blob=s.blob;b.sourcePreviewId=null;b.url=URL.createObjectURL(s.blob);
    q('[data-rec-preview]').src=b.url;q('[data-rec-preview]').hidden=false;
    const link=q('[data-rec-download]');link.href=b.url;link.download='recording-'+s.draftId+'.'+(s.blob.type.includes('mp4')?'m4a':s.blob.type.includes('ogg')?'ogg':'webm');link.hidden=false;
   }
-  if(!s.blob&&s.source){q('[data-rec-preview]').src='/api/sources/'+s.source.id+'/audio';q('[data-rec-preview]').hidden=false}
+  if(!s.blob&&s.source&&b.sourcePreviewId!==s.source.id){b.sourcePreviewId=s.source.id;q('[data-rec-preview]').src='/api/sources/'+s.source.id+'/audio'}
+  q('[data-rec-preview]').hidden=!(s.blob||s.source)||['preparing','recording'].includes(s.status);
   if(s.status==='recording'&&!b.clock)b.clock=setInterval(()=>{if(!b.host.isConnected)return;const seconds=Math.floor((Date.now()-s.startedAt)/1000);
    q('[data-rec-time]').textContent=String(Math.floor(seconds/60)).padStart(2,'0')+':'+String(seconds%60).padStart(2,'0');
    if(seconds>=3600)session.stop().catch(showError);
@@ -190,8 +196,13 @@ export function createInlineRecordings({api,toast,store=new DraftStore(),makeRec
   paint(b);refreshDrafts(b);
  }
  async function leave(){viewGeneration++;try{await session.leave()}finally{
-  for(const b of bindings.values()){clearInterval(b.clock);if(b.url)URL.revokeObjectURL(b.url);b.target.onLock?.(false)}bindings.clear();
+  for(const b of bindings.values()){b.host.querySelector('[data-rec-preview]')?.pause?.();clearInterval(b.clock);if(b.url)URL.revokeObjectURL(b.url);b.target.onLock?.(false)}bindings.clear();
  }}
+ const playbackChanged=event=>{
+  if(event.type==='play'&&(session.active||session.starting)){event.target?.pause?.();toast('正在录音，请结束后再播放。',true)}
+  for(const b of bindings.values())paint(b);
+ };
+ for(const name of ['play','pause','ended','emptied'])globalThis.document?.addEventListener?.(name,playbackChanged,true);
  if(typeof window!=='undefined')window.addEventListener('pagehide',()=>{leave().catch(()=>{})});
  function updateVerification(key,job){const target=bindings.get(key)?.target;if(!target)return;
   const state=session.state(target);if(state.status==='saved'&&state.source?.id===job.source_id)session.emit(target,{verification:job,error:null});

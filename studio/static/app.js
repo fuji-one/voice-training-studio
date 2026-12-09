@@ -1,10 +1,10 @@
-import {createScriptViews} from './script-ui.js?v=release-audit-058a1';
-import {createPreparationViews} from './preparation-ui.js?v=release-audit-058a1';
+import {createScriptViews} from './script-ui.js?v=review-feedback-060a3';
+import {createPreparationViews} from './preparation-ui.js?v=review-feedback-060a3';
 import {userErrorMessage} from './ui-errors.js';
-import {createWorkflowViews} from './workflow-ui.js?v=release-audit-058a1';
-import {createInlineRecordings} from './inline-recording.js?v=release-audit-058a1';
-import {createCorpusViews} from './corpus-ui.js?v=release-audit-058a1';
-import {createDeviceViews} from './devices-ui.js?v=release-audit-058a1';
+import {createWorkflowViews} from './workflow-ui.js?v=review-feedback-060a3';
+import {createInlineRecordings} from './inline-recording.js?v=review-feedback-060a3';
+import {createCorpusViews} from './corpus-ui.js?v=review-feedback-060a3';
+import {createDeviceViews} from './devices-ui.js?v=review-feedback-060a3';
 const $=s=>document.querySelector(s), E=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const S={view:'wizard',dataset:null,run:null,comparison:null,blind:true,data:{datasets:[],clips:[],snapshots:[],runs:[],comparisons:[],variants:[]}};
 let toastTimer;
@@ -22,7 +22,7 @@ const preparationViews=createPreparationViews({$,E,S,api,load,toast,guard,form,b
 const corpusViews=createCorpusViews({$,E,S,api,load,toast,guard,inlineRecordings});
 const deviceViews=createDeviceViews({$,E,S,api,load,toast,guard});
 const workflowViews=createWorkflowViews({$,E,S,api,load,toast,guard,options,inlineRecordings});
-function render(){document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('active',b.dataset.view===S.view||(b.dataset.view==='settings'&&S.view==='audioSettings')));$('#page-title').textContent={devices:'训练设备 / AutoDL',wizard:'训练我的声音',datasets:'训练数据',runs:'训练监控',comparisons:'试听实验室',scripts:'录音稿生成',corpus:'内置语料库',settings:'文本API设置',recordings:'录音箱与内容核对',audioSettings:'音频API设置'}[S.view];const result=({datasets,runs,comparisons,...scriptViews,...preparationViews,...corpusViews,...workflowViews,...deviceViews}[S.view])();if(result?.catch)result.catch(e=>toast(e.message,true))}
+function render(){document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('active',b.dataset.view===S.view||(b.dataset.view==='settings'&&S.view==='audioSettings')));$('#page-title').textContent={devices:'训练设备 / AutoDL',wizard:'训练我的声音',datasets:'训练数据',runs:'训练监控',comparisons:'试听实验室',scripts:'录音稿生成',corpus:'内置语料库',settings:'连接模型服务',recordings:'录音箱与内容核对',audioSettings:'高级音频设置'}[S.view];const result=({datasets,runs,comparisons,...scriptViews,...preparationViews,...corpusViews,...workflowViews,...deviceViews}[S.view])();if(result?.catch)result.catch(e=>toast(e.message,true))}
 
 function datasets(){
  const ds=S.data.datasets;if(!ds.some(d=>d.id===S.dataset))S.dataset=ds[0]?.id;

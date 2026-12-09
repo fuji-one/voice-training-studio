@@ -16,6 +16,7 @@ from .corpus import CATEGORIES, PROMPT_VERSION, builtin, builtin_identifier, bui
 from .planner import build_blueprint,public_blueprint,offline_rows
 from .model_profiles import ModelId
 from .workflow_lifecycle import require_active_dataset
+from .service_support import audio_support
 
 
 class Input(BaseModel):
@@ -28,7 +29,7 @@ class Profile(Input):
     model: str=Field(min_length=1,max_length=150)
     api_key: str=Field(default='',max_length=4000,repr=False)
     json_mode: bool=False
-    timeout: int=Field(default=60,ge=5,le=120)
+    timeout: int=Field(default=120,ge=5,le=120)
 
 
 class PlanRequest(Input):
@@ -63,6 +64,8 @@ def register_scripts(app,store):
 
     def clear_sessions():
         with lock:
+            if hasattr(app.state,'audio_service'):
+                for ident in list(keys):app.state.audio_service.invalidate_link(ident)
             keys.clear();tested.clear();tested_at.clear()
     app.state.clear_provider_sessions=clear_sessions
 
@@ -70,7 +73,7 @@ def register_scripts(app,store):
         available=[ident for ident in tested_at if tested.get(ident)=='passed' and ident in keys]
         default_id=max(available,key=tested_at.get) if available else None
         return dict(**row,has_key=row['id'] in keys,
-                    test_status=tested.get(row['id'],'not_tested'),is_default=row['id']==default_id)
+                    test_status=tested.get(row['id'],'not_tested'),is_default=row['id']==default_id,audio_support=audio_support(row))
 
     def persist_profile(value,ident=None):
         try:
@@ -82,6 +85,11 @@ def register_scripts(app,store):
         fields.update(base_url=base,protocol='chat_completions_text')
         with lock:
             if row:
+                changed=row['base_url']!=base or row['model']!=fields['model'] or bool(value.api_key.strip() and keys.get(row['id'])!=value.api_key.strip())
+                if changed and hasattr(app.state,'audio_service'):
+                    app.state.audio_service.invalidate_link(row['id'])
+                if row['base_url']!=base:
+                    keys.pop(row['id'],None)
                 row.update(fields);store.put('api_profiles',row)
             else:
                 row=store.new('api_profiles',**fields)
@@ -131,14 +139,16 @@ def register_scripts(app,store):
                 raise HTTPException(409,'测试期间配置发生变化，请重新测试。')
             tested[ident]='passed'
             tested_at[ident]=time.monotonic()
+            preparation=app.state.audio_service.prepare_from_text(row,key)
         return dict(status='passed',message='已完成一次真实的文本模型请求。',
-                    response_preview=result['content'][:160],latency_ms=result['latency_ms'],usage=result['usage'])
+                    response_preview=result['content'][:160],latency_ms=result['latency_ms'],usage=result['usage'],audio_preparation=preparation)
 
     @app.post('/api/api-profiles/{ident}/disconnect')
     def disconnect_profile(ident: str):
         store.get('api_profiles',ident)
         with lock:
             keys.pop(ident,None);tested.pop(ident,None);tested_at.pop(ident,None)
+            app.state.audio_service.invalidate_link(ident)
         return dict(has_key=False,test_status='not_tested')
 
     @app.get('/api/corpus')
