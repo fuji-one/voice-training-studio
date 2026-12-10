@@ -7,7 +7,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        # Pin the standard Intel pool: macos-latest currently targets arm64,
+        # where recent runs were cancelled without acquiring a runner.
+        os: [ubuntu-latest, windows-latest, macos-15-intel]
         python: ['3.11', '3.12', '3.13']
     runs-on: ${{ matrix.os }}
     steps:
